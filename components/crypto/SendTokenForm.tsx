@@ -2,23 +2,36 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowRight,
   ArrowUpRight,
   Check,
   Fingerprint,
+  Gift,
   Loader2,
   LockKeyhole,
   RefreshCw,
   Eye,
   EyeOff,
 } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { startRegistration } from "@simplewebauthn/browser";
 import { usePaymentNetworks } from "@/hooks/usePaymentNetworks";
 import { useCrypto } from "@/hooks/useCrypto";
 import { useAuth } from "@/context/AuthContext";
+import { cryptoConverter } from "@/lib/crypto-converter";
 import { botAPI, isBotNetwork } from "@/lib/botchain";
+import { giftErrorCode } from "@/lib/gifts";
 import api from "@/lib/api";
+import {
+  chainsAPI,
+  chainRequestKey,
+  type ChainCapability,
+  type ChainId,
+  type ChainNetwork,
+  type ChainPayment,
+} from "@/lib/chains";
 import { approvePaymentWithPasskey } from "@/lib/paymentPasskeys";
 import { amountUnits as units } from "@/lib/amounts";
 import {
@@ -50,6 +63,54 @@ const field =
 const primary =
   "flex w-full items-center justify-center gap-2 rounded-xl bg-[#0795B0] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#06849C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39BED3] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E1617] disabled:cursor-not-allowed disabled:opacity-40";
 
+type SendNetwork = {
+  id: string;
+  name: string;
+  tokens: { symbol: string; name: string; decimals: number }[];
+  transfers?: boolean;
+  merchantPayments?: boolean;
+  gasToken?: string;
+  nonEvm?: {
+    chain: ChainId;
+    network: ChainNetwork;
+    reserve: string;
+    fee: string;
+  };
+};
+
+type FeeQuote = {
+  recipient: string;
+  maxNetworkFee: string;
+  feeCurrency: string;
+  totalDebit: string;
+  expiresAt: string;
+};
+
+/** Format a bigint token amount back to a decimal string. */
+function formatUnits(value: bigint, decimals: number): string {
+  const base = BigInt(10) ** BigInt(decimals);
+  const whole = value / base;
+  const fraction = (value % base).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : String(whole);
+}
+
+/**
+ * Gift network that can fund a send on this chain. Send ids are either a
+ * botchain/EVM name or `family:network` for Stellar/Solana; undefined means
+ * the chain has no gifting path, so no gift shortcut is offered.
+ */
+function giftNetworkForChain(chain: string): string | undefined {
+  if (isBotNetwork(chain)) return chain;
+  if (["base", "arbitrum", "ethereum", "arc"].includes(chain)) return chain;
+  const [family, network] = chain.split(":");
+  if (
+    (family === "stellar" || family === "solana") &&
+    (network === "mainnet" || network === "testnet")
+  )
+    return network === "testnet" ? `${family}-testnet` : family;
+  return undefined;
+}
+
 export const SendTokenForm = () => {
   const { user } = useAuth();
   const {
@@ -61,27 +122,168 @@ export const SendTokenForm = () => {
     sendTokenData,
   } = useCrypto();
   const { chain, tokenType, amount, recipientIdentifier } = sendFormData;
-  const { networks, tokens } = usePaymentNetworks(chain);
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    const recipient = searchParams.get("recipient");
+    if (recipient) updateSendForm("recipientIdentifier", recipient);
+    const chainParam =
+      searchParams.get("chain") ||
+      searchParams.get("network") ||
+      searchParams.get("chainId");
+    if (chainParam) updateSendForm("chain", chainParam);
+    const tokenParam =
+      searchParams.get("token") ||
+      searchParams.get("tokenType") ||
+      searchParams.get("asset") ||
+      searchParams.get("coin");
+    if (tokenParam) updateSendForm("tokenType", tokenParam);
+  }, [searchParams, updateSendForm]);
+  const { networks: legacyNetworks } = usePaymentNetworks(chain);
+  // Stellar and Solana are read from their own capability feed; they are not
+  // part of the legacy EVM network list. Testnet is included while enabled so
+  // faucet funds can be moved during testing.
+  const chainNetworks = useQuery<SendNetwork[]>({
+    queryKey: ["send-chain-networks"],
+    queryFn: async ({ signal }) => {
+      const response = await api.get<{ data: ChainCapability[] }>("/chains/networks", {
+        signal,
+      });
+      return response.data.data
+        .filter(
+          (item) =>
+            item.enabled &&
+            item.transfers !== false &&
+            (item.chain === "stellar" || item.chain === "solana"),
+        )
+        .map((item) => ({
+          id: `${item.chain}:${item.id}`,
+          name: item.name,
+          tokens: (item.assets || []).map((asset) => ({
+            symbol: asset.symbol,
+            name: asset.name,
+            decimals: asset.decimals,
+          })),
+          transfers: item.transfers,
+          gasToken: item.tokenSymbol,
+          nonEvm: {
+            chain: item.chain as ChainId,
+            network: item.id as ChainNetwork,
+            reserve: item.reserve,
+            fee: item.fee || "0",
+          },
+        }));
+    },
+    staleTime: 300_000,
+    retry: 1,
+  });
+  const networks: SendNetwork[] = [...legacyNetworks, ...(chainNetworks.data || [])];
   const network = networks.find((item) => item.id === chain);
+  const nonEvm = network?.nonEvm;
+  const tokens = network?.tokens || [];
   const token = tokens.find((item) => item.symbol === tokenType);
   const native = isBotNetwork(chain) && tokenType === "BOT";
+  // BOT on BOT networks; the native coin on Stellar/Solana; the network's gas
+  // token (USDC on Arc) elsewhere; ETH by default.
+  const gasLabel = nonEvm
+    ? network?.gasToken ?? "XLM"
+    : isBotNetwork(chain)
+      ? "BOT"
+      : network?.gasToken ?? "ETH";
   const [error, setError] = useState("");
   const [review, setReview] = useState(false);
+  const [giftCta, setGiftCta] = useState(false);
   const [password, setPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [confirmationMethod, setConfirmationMethod] = useState<
     "passkey" | "password"
   >("password");
+  const [passwordReady, setPasswordReady] = useState(false);
+  const [setupMode, setSetupMode] = useState<"idle" | "password">("idle");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [setupBusy, setSetupBusy] = useState(false);
+  const [setupError, setSetupError] = useState("");
   const [showResult, setShowResult] = useState(false);
+  const [chainResult, setChainResult] = useState<ChainPayment | null>(null);
+  const [chainResultUsd, setChainResultUsd] = useState<string | null>(null);
+  const [sendResultUsd, setSendResultUsd] = useState<string | null>(null);
+  useEffect(() => {
+    if (!chainResult) {
+      setChainResultUsd(null);
+      return;
+    }
+    let active = true;
+    void cryptoConverter
+      .convertCryptoToFiat(Number(chainResult.amount), chainResult.tokenSymbol, "USD")
+      .then((result) => {
+        if (!active) return;
+        setChainResultUsd(
+          result.fiatAmount.toLocaleString("en-US", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          }),
+        );
+      })
+      .catch(() => {
+        if (active) setChainResultUsd(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [chainResult]);
+
+  useEffect(() => {
+    if (!showResult || !sendTokenData?.data) {
+      setSendResultUsd(null);
+      return;
+    }
+    const payment = sendTokenData.data as { amount?: string; tokenSymbol?: string };
+    if (!payment.amount || !payment.tokenSymbol) {
+      setSendResultUsd(null);
+      return;
+    }
+    let active = true;
+    void cryptoConverter
+      .convertCryptoToFiat(Number(payment.amount), payment.tokenSymbol, "USD")
+      .then((result) => {
+        if (!active) return;
+        setSendResultUsd(
+          result.fiatAmount.toLocaleString("en-US", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          }),
+        );
+      })
+      .catch(() => {
+        if (active) setSendResultUsd(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showResult, sendTokenData]);
   const [maxLoading, setMaxLoading] = useState(false);
   const [gasReserve, setGasReserve] = useState("");
   const sending = useRef(false);
+  const requestKey = useRef("");
   const maxRequest = useRef<AbortController | null>(null);
+  const chainPoll = useRef<{ id: string; attempts: number }>({
+    id: "",
+    attempts: 0,
+  });
 
   const wallet = useQuery({
     queryKey: ["send-balance", user?.walletAddress, chain],
     enabled: !!user && !!network,
     queryFn: async ({ signal }) => {
+      if (nonEvm) {
+        const data = await chainsAPI.balances(nonEvm.chain, nonEvm.network, signal);
+        return {
+          address: data.address,
+          balances: Object.fromEntries(
+            data.balances.map((row) => [row.symbol, row.balance]),
+          ) as Record<string, string>,
+        };
+      }
       if (isBotNetwork(chain)) {
         const data = await botAPI.balance(chain, signal);
         return {
@@ -116,6 +318,124 @@ export const SendTokenForm = () => {
     retry: 1,
   });
   const hasPasskey = !!passkeys.data?.length;
+  const passwordSet = !!user?.hasPassword || passwordReady;
+  const canConfirm = passwordSet || hasPasskey;
+  const queryClient = useQueryClient();
+
+  // A chain transfer is recorded once it is broadcast, before the ledger
+  // confirms it. Reconcile it until the card can show the real outcome.
+  useEffect(() => {
+    const payment = chainResult;
+    if (
+      !payment ||
+      payment.status === "confirmed" ||
+      payment.status === "failed"
+    )
+      return;
+    if (chainPoll.current.id !== payment.id)
+      chainPoll.current = { id: payment.id, attempts: 0 };
+    if (chainPoll.current.attempts >= 40) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      chainPoll.current.attempts += 1;
+      try {
+        const next = await chainsAPI.status(
+          payment.chain,
+          payment.network,
+          payment.id,
+        );
+        if (cancelled) return;
+        setChainResult(next);
+        if (next.status === "confirmed") {
+          window.dispatchEvent(new Event("nexuspay:transactions-updated"));
+          void queryClient.invalidateQueries({ queryKey: ["send-balance"] });
+          // Home's asset list keeps its own query; refresh it so the new
+          // balance and dollar value appear without waiting for the poll.
+          void queryClient.invalidateQueries({ queryKey: ["wallet-balance"] });
+        }
+      } catch {
+        // Transient read failure; the next tick retries.
+      }
+    }, 3000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [chainResult, queryClient]);
+
+  // Configure a first credential without leaving the pending payment.
+  const savePassword = async () => {
+    if (setupBusy) return;
+    if (newPassword !== confirmNewPassword) {
+      setSetupError("Passwords do not match.");
+      return;
+    }
+    setSetupBusy(true);
+    setSetupError("");
+    try {
+      await api.post("/auth/settings/password", { password: newPassword });
+      setPasswordReady(true);
+      setPassword(newPassword);
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setSetupMode("idle");
+      setConfirmationMethod("password");
+    } catch (failure) {
+      setSetupError(message(failure));
+    } finally {
+      setSetupBusy(false);
+    }
+  };
+
+  const enrollPasskey = async () => {
+    if (setupBusy) return;
+    setSetupBusy(true);
+    setSetupError("");
+    try {
+      // A password lets the server confirm this request even when the sign-in
+      // is older than the fresh-auth window.
+      const currentPassword = password || (passwordReady ? newPassword : "");
+      const options = (
+        await api.post(
+          "/auth/passkeys/register/options",
+          currentPassword ? { currentPassword } : {},
+        )
+      ).data.data;
+      const response = await startRegistration({ optionsJSON: options.options });
+      await api.post("/auth/passkeys/register/verify", {
+        challengeId: options.challengeId,
+        response,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["account-passkeys", user?.id],
+      });
+      setConfirmationMethod("passkey");
+      setSetupMode("idle");
+    } catch (failure) {
+      const e = failure as {
+        name?: string;
+        cause?: { name?: string };
+        response?: { status?: number; data?: { error?: { code?: string } } };
+      };
+      if (
+        e.response?.data?.error?.code === "REAUTH_REQUIRED" ||
+        e.response?.status === 403
+      ) {
+        setSetupMode("password");
+        setSetupError("Create a password first, then add your passkey.");
+      } else if (
+        e.name === "NotAllowedError" ||
+        e.cause?.name === "NotAllowedError"
+      ) {
+        setSetupError("Passkey setup was cancelled. You can try again.");
+      } else {
+        setSetupError(message(failure));
+      }
+    } finally {
+      setSetupBusy(false);
+    }
+  };
+
   const balance = wallet.isError ? undefined : wallet.data?.balances[tokenType];
   const decimals = token?.decimals ?? 6;
   const amountUnits = units(amount, decimals);
@@ -123,10 +443,18 @@ export const SendTokenForm = () => {
   const overBalance =
     amountUnits !== null && balanceUnits !== null && amountUnits > balanceUnits;
   const recipient = normalizeRecipientPhone(recipientIdentifier.trim());
-  const validRecipient =
-    validateRecipientIdentifier(recipient) &&
-    !/^G[A-Z2-7]{55}$/.test(recipient);
-  const fee = useQuery({
+  const stellarAddress = /^G[A-Z2-7]{55}$/;
+  const solanaAddress = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  const phoneOrEmail =
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient) ||
+    /^\+\d{8,15}$/.test(recipient);
+  const validRecipient = nonEvm
+    ? phoneOrEmail ||
+      (nonEvm.chain === "stellar"
+        ? stellarAddress.test(recipient)
+        : solanaAddress.test(recipient))
+    : validateRecipientIdentifier(recipient) && !stellarAddress.test(recipient);
+  const fee = useQuery<FeeQuote>({
     queryKey: [
       "send-fee",
       user?.walletAddress,
@@ -135,26 +463,58 @@ export const SendTokenForm = () => {
       amount,
       recipient,
     ],
-    enabled: review && isBotNetwork(chain) && !sendTokenLoading,
-    queryFn: ({ signal }) => {
+    enabled: review && (isBotNetwork(chain) || !!nonEvm) && !sendTokenLoading,
+    queryFn: async ({ signal }) => {
+      if (nonEvm) {
+        const quote = await chainsAPI.quote(
+          nonEvm.chain,
+          nonEvm.network,
+          { recipientIdentifier: recipient, amount, asset: tokenType },
+          signal,
+        );
+        return {
+          recipient: quote.recipient,
+          maxNetworkFee: quote.maxNetworkFee,
+          feeCurrency: quote.feeCurrency,
+          totalDebit: quote.totalDebit,
+          expiresAt: quote.expiresAt,
+        };
+      }
       if (!isBotNetwork(chain)) throw new Error("Unsupported network");
-      return botAPI.quote(
+      const quote = await botAPI.quote(
         chain,
         { recipientIdentifier: recipient, amount, tokenSymbol: tokenType },
         signal,
       );
+      return {
+        recipient: quote.recipient,
+        maxNetworkFee: quote.maxNetworkFee,
+        feeCurrency: quote.feeCurrency,
+        totalDebit: quote.totalBotDebit,
+        expiresAt: quote.expiresAt,
+      };
     },
     retry: false,
     staleTime: 15_000,
     refetchInterval: 30_000,
   });
   const feeRequired = isBotNetwork(chain);
+  const feeNeeded = feeRequired || !!nonEvm;
   const feeReady =
-    !feeRequired ||
+    !feeNeeded ||
     (!!fee.data &&
       !fee.isError &&
       !fee.isFetching &&
       Date.parse(fee.data.expiresAt) > Date.now());
+  // The recipient has no NexusPay account: offer the gift flow instead. This
+  // applies to every giftable chain, so a refused Stellar/Solana/EVM send can
+  // still go through as a claimable gift without re-entering the details.
+  const giftNetwork = giftNetworkForChain(chain);
+  const recipientMissing =
+    !!giftNetwork &&
+    (giftCta ||
+      (fee.isError && giftErrorCode(fee.error) === "RECIPIENT_NOT_FOUND"));
+  const giftHref = `/gift?recipient=${encodeURIComponent(recipient)}&amount=${encodeURIComponent(amount)}&network=${encodeURIComponent(giftNetwork ?? "")}`;
   const canReview =
     !!network &&
     network.transfers !== false &&
@@ -165,18 +525,17 @@ export const SendTokenForm = () => {
     amountUnits > BigInt(0) &&
     !overBalance &&
     validRecipient &&
-    !maxLoading &&
-    !wallet.isFetching &&
-    !passkeys.isFetching;
+    !maxLoading;
 
   useEffect(() => {
     if (tokens.length && !tokens.some((item) => item.symbol === tokenType))
       updateSendForm(
         "tokenType",
-        tokens.find((item) => item.symbol === "USDT")?.symbol ||
+        tokens.find((item) => item.symbol === network?.gasToken)?.symbol ||
+          tokens.find((item) => item.symbol === "USDT")?.symbol ||
           tokens[0].symbol,
       );
-  }, [tokens, tokenType, updateSendForm]);
+  }, [tokens, tokenType, updateSendForm, network?.gasToken]);
   useEffect(() => () => maxRequest.current?.abort(), []);
 
   const change = (name: keyof typeof sendFormData, value: string) => {
@@ -184,6 +543,7 @@ export const SendTokenForm = () => {
     setMaxLoading(false);
     setGasReserve("");
     setError("");
+    setGiftCta(false);
     if (name === "chain" || name === "tokenType") updateSendForm("amount", "");
     updateSendForm(name, value);
   };
@@ -214,7 +574,20 @@ export const SendTokenForm = () => {
           throw new Error(
             "Your balance could not be verified. Refresh to try again.",
           );
-        updateSendForm("amount", available);
+        if (nonEvm && tokenType === network?.gasToken) {
+          // Native sends keep the account reserve and the network fee in-wallet.
+          const availableUnits = units(available, decimals) ?? BigInt(0);
+          const kept =
+            (units(nonEvm.reserve, decimals) ?? BigInt(0)) +
+            (units(nonEvm.fee, decimals) ?? BigInt(0));
+          const spendable = availableUnits - kept;
+          updateSendForm(
+            "amount",
+            spendable > BigInt(0) ? formatUnits(spendable, decimals) : "0",
+          );
+        } else {
+          updateSendForm("amount", available);
+        }
       }
     } catch (failure) {
       if (!controller.signal.aborted) setError(message(failure));
@@ -231,6 +604,13 @@ export const SendTokenForm = () => {
     updateSendForm("amount", amount.replace(/^0+(?=\d)/, ""));
     setPasswordVisible(false);
     setConfirmationMethod(hasPasskey ? "passkey" : "password");
+    if (nonEvm)
+      requestKey.current = chainRequestKey({
+        chain,
+        tokenType,
+        recipient,
+        amount,
+      });
     setReview(true);
   };
 
@@ -245,6 +625,53 @@ export const SendTokenForm = () => {
     if (!feeReady) {
       setError("Refresh the network fee before confirming.");
       void fee.refetch();
+      return;
+    }
+    if (nonEvm) {
+      sending.current = true;
+      setError("");
+      try {
+        const passkeyApproval =
+          confirmationMethod === "passkey"
+            ? await approvePaymentWithPasskey({
+                kind: "send",
+                recipientIdentifier: recipient,
+                amount,
+                senderAddress: wallet.data.address,
+                chain: `${nonEvm.chain}:${nonEvm.network}`,
+                tokenSymbol: tokenType,
+              })
+            : undefined;
+        const payment = await chainsAPI.send(
+          nonEvm.chain,
+          nonEvm.network,
+          {
+            recipientIdentifier: recipient,
+            amount,
+            asset: tokenType,
+            senderAddress: wallet.data.address,
+            ...(confirmationMethod === "password" ? { password } : {}),
+            ...(passkeyApproval ? { passkeyApproval } : {}),
+            ...(fee.data?.recipient
+              ? { expectedRecipientAddress: fee.data.recipient }
+              : {}),
+          },
+          requestKey.current ||
+            chainRequestKey({ chain, tokenType, recipient, amount }),
+        );
+        setReview(false);
+        setChainResult(payment);
+        window.dispatchEvent(new Event("nexuspay:transactions-updated"));
+        void queryClient.invalidateQueries({ queryKey: ["wallet-balance"] });
+        void queryClient.invalidateQueries({ queryKey: ["chain-balance"] });
+        void wallet.refetch();
+      } catch (failure) {
+        setError(message(failure));
+      } finally {
+        setPasswordVisible(false);
+        setPassword("");
+        sending.current = false;
+      }
       return;
     }
     sending.current = true;
@@ -283,12 +710,105 @@ export const SendTokenForm = () => {
       void wallet.refetch();
     } catch (failure) {
       setError(message(failure));
+      if (
+        isBotNetwork(chain) &&
+        giftErrorCode(failure) === "RECIPIENT_NOT_FOUND"
+      )
+        setGiftCta(true);
     } finally {
       setPasswordVisible(false);
       setPassword("");
       sending.current = false;
     }
   };
+
+  if (chainResult) {
+    const confirmed = chainResult.status === "confirmed";
+    const failed = chainResult.status === "failed";
+    return (
+      <section className="w-full text-white" aria-live="polite">
+        <div
+          className={`mb-6 flex h-12 w-12 items-center justify-center rounded-full ${failed ? "bg-red-400/10 text-red-300" : confirmed ? "bg-emerald-400/10 text-emerald-300" : "bg-[#0795B0]/15 text-[#39BED3]"}`}
+        >
+          {confirmed ? (
+            <Check size={24} />
+          ) : failed ? (
+            <span className="text-2xl">×</span>
+          ) : (
+            <Loader2 className="animate-spin" size={24} />
+          )}
+        </div>
+        <h2 className="text-2xl font-semibold">
+          {confirmed
+            ? "Payment confirmed"
+            : failed
+              ? "Payment failed"
+              : "Payment submitted"}
+        </h2>
+        <p className="mt-2 text-sm leading-6 text-white/55">
+          {confirmed
+            ? `Your transfer is complete and confirmed${network?.name ? ` on ${network.name}` : ""}.`
+            : failed
+              ? chainResult.failureReason || "The transfer could not be completed."
+              : "Waiting for network confirmation. You can safely leave this page and follow the payment in your history."}
+        </p>
+        <p className="mt-7 break-all text-3xl font-semibold tracking-tight">
+          {chainResult.amount}{" "}
+          <span className="text-lg text-white/50">
+            {chainResult.tokenSymbol}
+          </span>
+        </p>
+        {chainResultUsd && (
+          <p className="mt-1 text-sm text-white/45">
+            ≈ ${chainResultUsd} USD
+          </p>
+        )}
+        <p className="mt-3 break-all text-sm text-white/65">
+          To {chainResult.recipient}
+        </p>
+        <p className="mt-1 text-sm text-white/40">
+          {network?.name || chainResult.chain}
+        </p>
+        {confirmed && chainResult.transactionHash && (
+          <p className="mt-2 break-all font-mono text-[11px] text-white/30">
+            {chainResult.transactionHash}
+          </p>
+        )}
+        {chainResult.actualNetworkFee && (
+          <p className="mt-4 text-sm text-white/65">
+            Network fee paid: {chainResult.actualNetworkFee} {gasLabel}
+          </p>
+        )}
+        {chainResult.explorerUrl && (
+          <a
+            className="mt-5 inline-flex items-center gap-1 text-sm text-[#39BED3]"
+            href={chainResult.explorerUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            View on explorer <ArrowUpRight size={16} />
+          </a>
+        )}
+        <Link href="/home" className={`${primary} mt-8`}>
+          Back to wallet
+        </Link>
+        {(confirmed || failed) && (
+          <button
+            type="button"
+            onClick={() => {
+              resetSendForm();
+              setChainResult(null);
+              void wallet.refetch();
+              setError("");
+            }}
+            className="mt-4 w-full text-sm text-white/60"
+          >
+            Make another payment
+          </button>
+        )}
+      </section>
+    );
+  }
 
   if (showResult && sendTokenData) {
     const payment = sendTokenData.data;
@@ -327,6 +847,11 @@ export const SendTokenForm = () => {
           {payment.amount}{" "}
           <span className="text-lg text-white/50">{payment.tokenSymbol}</span>
         </p>
+        {sendResultUsd && (
+          <p className="mt-1 text-sm text-white/45">
+            ≈ ${sendResultUsd} USD
+          </p>
+        )}
         <p className="mt-3 break-all text-sm text-white/65">
           To {payment.recipient.identifier || payment.recipient.address}
         </p>
@@ -540,12 +1065,16 @@ export const SendTokenForm = () => {
               ? `Amount exceeds your available ${tokenType} balance.`
               : amount && amountUnits === null
                 ? `Use up to ${decimals} decimal places.`
-                : ""}
+                : !wallet.isPending &&
+                    balanceUnits !== null &&
+                    balanceUnits <= BigInt(0)
+                  ? `No ${tokenType} available on this network.`
+                  : ""}
           </p>
           <p className="text-white/45">
             {gasReserve
               ? `${gasReserve} BOT kept for network fees. The final fee may change.`
-              : `Network fee paid separately in ${isBotNetwork(chain) ? "BOT" : "ETH"}. ${native ? "Max keeps a fee reserve in your wallet." : "Keep a little available for gas."}`}
+              : `Network fee paid separately in ${gasLabel}. ${native ? "Max keeps a fee reserve in your wallet." : "Keep a little available for gas."}`}
           </p>
           {network?.transfers === false && (
             <p role="alert" className="text-amber-200">
@@ -559,6 +1088,15 @@ export const SendTokenForm = () => {
             >
               {error}
             </p>
+          )}
+          {recipientMissing && !review && (
+            <Link
+              href={giftHref}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#39BED3]/50 bg-[#0795B0]/10 px-5 py-3 text-sm font-semibold text-[#6AD8E8] transition hover:bg-[#0795B0]/20"
+            >
+              <Gift size={16} />
+              Send as a gift instead — they can claim without a NexusPay account
+            </Link>
           )}
         </div>
         <button type="submit" className={primary} disabled={!canReview}>
@@ -599,15 +1137,15 @@ export const SendTokenForm = () => {
             <div className="flex justify-between gap-4">
               <dt className="text-white/45">Network fee estimate</dt>
               <dd className="text-right">
-                {feeRequired
+                {feeNeeded
                   ? fee.isFetching
                     ? "Estimating…"
                     : fee.isError
                       ? "Unavailable"
                       : fee.data
-                        ? `${fee.data.maxNetworkFee} BOT maximum`
+                        ? `${fee.data.maxNetworkFee} ${fee.data.feeCurrency} maximum`
                         : "Estimating…"
-                  : "Calculated at send · ETH"}
+                  : `Calculated at send · ${gasLabel}`}
               </dd>
             </div>
             {feeRequired && fee.data && !fee.isError && (
@@ -615,7 +1153,7 @@ export const SendTokenForm = () => {
                 <div className="flex justify-between gap-4">
                   <dt className="text-white/45">Maximum BOT from wallet</dt>
                   <dd className="break-all text-right">
-                    {fee.data.totalBotDebit} BOT
+                    {fee.data.totalDebit} BOT
                   </dd>
                 </div>
                 <p className="text-xs leading-5 text-white/45">
@@ -624,12 +1162,22 @@ export const SendTokenForm = () => {
                 </p>
               </>
             )}
-            {feeRequired && fee.isError && (
+            {feeNeeded && fee.isError && (
               <p role="alert" className="text-sm text-red-200">
                 {message(fee.error)}
               </p>
             )}
-            {feeRequired && (
+            {recipientMissing && (
+              <Link
+                href={giftHref}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#39BED3]/50 bg-[#0795B0]/10 px-5 py-3 text-sm font-semibold text-[#6AD8E8] transition hover:bg-[#0795B0]/20"
+              >
+                <Gift size={16} />
+                Send as a gift instead — they can claim without a NexusPay
+                account
+              </Link>
+            )}
+            {feeNeeded && (
               <button
                 type="button"
                 onClick={() => void fee.refetch()}
@@ -641,7 +1189,7 @@ export const SendTokenForm = () => {
             )}
           </dl>
           <form onSubmit={confirm} className="mt-2 space-y-4">
-            {hasPasskey && user?.hasPassword && (
+            {hasPasskey && passwordSet && (
               <div className="flex gap-2 rounded-xl border border-white/10 p-1">
                 <button
                   type="button"
@@ -669,7 +1217,7 @@ export const SendTokenForm = () => {
                 </button>
               </div>
             )}
-            {confirmationMethod === "password" && user?.hasPassword && (
+            {confirmationMethod === "password" && passwordSet && (
               <div>
                 <label
                   htmlFor="send-password"
@@ -703,14 +1251,113 @@ export const SendTokenForm = () => {
                 </div>
               </div>
             )}
-            {!hasPasskey && !user?.hasPassword && (
-              <p className="text-sm text-white/60">
-                Set up a passkey in{" "}
-                <Link href="/settings" className="text-[#39BED3]">
-                  Settings
-                </Link>{" "}
-                to confirm this payment.
-              </p>
+            {!canConfirm && (
+              <div className="rounded-xl border border-[#39BED3]/40 bg-[#0795B0]/10 p-4">
+                <p className="text-sm font-medium text-white">
+                  Set up confirmation to finish this payment
+                </p>
+                <p className="mt-1 text-xs leading-5 text-white/55">
+                  Create a password or add a passkey now. Your amount, recipient
+                  and network stay filled in — no need to start over.
+                </p>
+                {setupMode === "password" ? (
+                  <div
+                    className="mt-3 space-y-2"
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === "Enter" &&
+                        event.target instanceof HTMLInputElement
+                      ) {
+                        event.preventDefault();
+                        void savePassword();
+                      }
+                    }}
+                  >
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      className={field}
+                      placeholder="New password (12+ chars, A-z, 0-9)"
+                      value={newPassword}
+                      onChange={(event) => setNewPassword(event.target.value)}
+                      disabled={setupBusy}
+                    />
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      className={field}
+                      placeholder="Confirm password"
+                      value={confirmNewPassword}
+                      onChange={(event) =>
+                        setConfirmNewPassword(event.target.value)
+                      }
+                      disabled={setupBusy}
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void savePassword()}
+                        disabled={
+                          setupBusy ||
+                          !newPassword ||
+                          newPassword !== confirmNewPassword
+                        }
+                        className={`${primary} w-auto px-4`}
+                      >
+                        {setupBusy ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : (
+                          <LockKeyhole size={15} />
+                        )}
+                        Save password
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSetupMode("idle");
+                          setSetupError("");
+                        }}
+                        disabled={setupBusy}
+                        className="rounded-xl px-4 py-3 text-sm text-white/60"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSetupMode("password");
+                        setSetupError("");
+                      }}
+                      className={`${primary} w-auto px-4`}
+                    >
+                      <LockKeyhole size={15} />
+                      Create a password
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void enrollPasskey()}
+                      disabled={setupBusy}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 px-4 py-3 text-sm font-semibold text-white/85 transition hover:bg-white/5 disabled:opacity-40"
+                    >
+                      {setupBusy ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : (
+                        <Fingerprint size={16} />
+                      )}
+                      Add a passkey
+                    </button>
+                  </div>
+                )}
+                {setupError && (
+                  <p role="alert" className="mt-2 text-xs text-red-200">
+                    {setupError}
+                  </p>
+                )}
+              </div>
             )}
             {error && (
               <p
@@ -727,7 +1374,7 @@ export const SendTokenForm = () => {
                 sendTokenLoading ||
                 (confirmationMethod === "passkey"
                   ? !hasPasskey
-                  : !password.trim() || !user?.hasPassword) ||
+                  : !password.trim() || !passwordSet) ||
                 !feeReady
               }
             >

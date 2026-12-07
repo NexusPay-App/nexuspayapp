@@ -5,7 +5,8 @@ import {
   OnchainTransactionResponse,
   FiatCryptoTransactionResponse,
   StatusCorrectionResponse,
-  TransactionHistoryFilters 
+  TransactionHistoryFilters,
+  Transaction
 } from '../types/transaction-types';
 
 // Transaction History API
@@ -28,20 +29,13 @@ export const transactionAPI = {
       const queryString = params.toString();
       const url = `/transactions/history${queryString ? `?${queryString}` : ''}`;
       
-      console.log('🔍 Fetching transaction history:', url);
-      console.log('🔍 Full URL:', `${process.env.NODE_ENV === 'production' ? 'https://api.nexuspaydefi.xyz' : 'http://localhost:8000'}/api${url}`);
-      console.log('🔍 Filters:', filters);
-      
       const response = await apiClient.get(url);
-      console.log("✅ Transaction history response:");
-      console.log("✅ Response data:");
-      
       return response.data;
     } catch (error: any) {
-      console.error('❌ Transaction history API error:', error);
-      console.error("❌ Error response:");
-      console.error("❌ Error status:");
-      console.error("❌ Error data:");
+      console.error('Transaction history request failed', {
+        status: error?.response?.status ?? error?.code ?? 'NETWORK',
+        message: error?.message,
+      });
       throw error;
     }
   },
@@ -300,3 +294,71 @@ export const transactionUtils = {
     return explorerNames[chain] || 'Explorer';
   },
 };
+
+/**
+ * Fill any missing section of a history row with safe placeholders so one
+ * malformed record can never blank a feed (rows render token/values/timing
+ * unconditionally). The backend builders always emit these sections; this is
+ * the client-side floor for partial or stale cached responses.
+ */
+export function hydrateTransaction(raw: Transaction): Transaction {
+  const row = raw as any;
+  const token = row.token ?? {};
+  const fiat = row.values?.fiat ?? {};
+  const usd = row.values?.usd ?? {};
+  const kes = row.values?.kes ?? {};
+  const blockchain = row.blockchain ?? {};
+  const timing = row.timing ?? {};
+  const formatted = timing.formatted ?? {};
+  const dashboard = row.dashboard ?? {};
+  return {
+    ...raw,
+    amount: Number(row.amount) || 0,
+    status: row.status || 'pending',
+    token: {
+      symbol: token.symbol || '',
+      name: token.name || '',
+      amount: Number(token.amount) || 0,
+      decimals: token.decimals ?? 18,
+    },
+    values: {
+      fiat: {
+        amount: Number(fiat.amount) || 0,
+        currency: fiat.currency || 'KES',
+        formatted: fiat.formatted || '—',
+      },
+      usd: {
+        amount: Number(usd.amount) || 0,
+        formatted: usd.formatted || 'Price unavailable',
+      },
+      kes: {
+        amount: Number(kes.amount) || 0,
+        formatted: kes.formatted || 'Price unavailable',
+      },
+    },
+    blockchain: {
+      chain: blockchain.chain || 'unknown',
+      network: blockchain.network || 'Unknown network',
+      txHash: blockchain.txHash || '',
+      explorerUrl: blockchain.explorerUrl || '',
+      explorerName: blockchain.explorerName || 'Explorer',
+    },
+    timing: {
+      createdAt: timing.createdAt || new Date(0).toISOString(),
+      completedAt: timing.completedAt || undefined,
+      processingTimeSeconds: Number(timing.processingTimeSeconds) || 0,
+      ageMinutes: Number(timing.ageMinutes) || 0,
+      formatted: {
+        created: formatted.created || '',
+        completed: formatted.completed || undefined,
+      },
+    },
+    dashboard: {
+      priority: dashboard.priority || 'normal',
+      category: dashboard.category || '',
+      statusColor: dashboard.statusColor || '',
+      icon: dashboard.icon || '',
+      summary: dashboard.summary || '',
+    },
+  };
+}

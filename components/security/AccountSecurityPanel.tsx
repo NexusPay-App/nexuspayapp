@@ -49,9 +49,10 @@ function usePasskeys() {
       return passkeys;
     },
     enabled: !!user?.id,
-    staleTime: 60_000,
-    retry: 1,
+    staleTime: 0,
+    retry: 2,
     refetchOnMount: "always",
+    refetchOnWindowFocus: true,
   });
 }
 function deviceName(agent: string) {

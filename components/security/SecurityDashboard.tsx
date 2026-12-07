@@ -67,6 +67,7 @@ const names: Record<number, string> = {
   677: "BOT Chain",
   8453: "Base",
   42161: "Arbitrum",
+  5042: "Arc",
   1: "Ethereum",
 };
 const sources: Record<string, { label: string; description: string }> = {
@@ -93,6 +94,7 @@ const explorers: Record<number, string> = {
   677: "https://scan.botchain.ai/tx/",
   8453: "https://basescan.org/tx/",
   42161: "https://arbiscan.io/tx/",
+  5042: "https://explorer.arc.io/tx/",
 };
 const message = (error: unknown) => {
   const failure = error as {
@@ -554,7 +556,7 @@ export default function SecurityDashboard() {
               )}
             </section>
             <section className="grid gap-4 md:grid-cols-3">
-              {[677, 8453, 42161].map((chainId) => {
+              {[677, 8453, 42161, 5042].map((chainId) => {
                 const check = overview?.checkpoints.find(
                   (c) => c.chainId === chainId,
                 );

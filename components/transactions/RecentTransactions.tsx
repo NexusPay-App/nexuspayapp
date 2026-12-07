@@ -2,15 +2,16 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, ArrowDownLeft, ArrowLeftRight, CreditCard, Plus, ChevronRight, RefreshCw, Receipt } from 'lucide-react';
-import { transactionAPI } from '@/lib/transactions';
+import { ArrowUpRight, ArrowDownLeft, ArrowLeftRight, CreditCard, Plus, ChevronRight, Receipt } from 'lucide-react';
+import { transactionAPI, hydrateTransaction } from '@/lib/transactions';
+import { cryptoConverter } from '@/lib/crypto-converter';
 import { Transaction } from '@/types/transaction-types';
 import { useAuth } from '@/context/AuthContext';
 import { getApiBaseUrl } from '@/lib/config';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 
 function networkName(chain: string) {
-  return ({ 'botchain-testnet': 'BOT Chain Testnet', botchain: 'BOT Chain', arbitrum: 'Arbitrum', base: 'Base', ethereum: 'Ethereum', stellar: 'Stellar' } as Record<string, string>)[chain] || chain;
+  return ({ 'botchain-testnet': 'BOT Chain Testnet', botchain: 'BOT Chain', arbitrum: 'Arbitrum', base: 'Base', ethereum: 'Ethereum', arc: 'Arc', stellar: 'Stellar', 'stellar-testnet': 'Stellar Testnet', solana: 'Solana', 'solana-testnet': 'Solana Testnet' } as Record<string, string>)[chain] || chain;
 }
 
 function transactionLabel(transaction: Transaction) {
@@ -51,6 +52,7 @@ export const RecentTransactions = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
+  const [usdOverrides, setUsdOverrides] = useState<Record<string, string>>({});
 
   const loadTransactions = async () => {
     const requestGeneration = ++generation.current;
@@ -60,8 +62,24 @@ export const RecentTransactions = () => {
       const response = await transactionAPI.getHistory({ page: 1, limit: 10 });
       if (requestGeneration !== generation.current) return;
       if (!response.success || !response.data?.transactions) throw new Error('History unavailable');
-      const data = response.data.transactions.slice(0, 5).map(transaction => ({ ...transaction, status: transaction.status || 'pending' }));
+      const data = response.data.transactions.slice(0, 5).map(hydrateTransaction);
       setHistory({ owner: identity, data });
+      setUsdOverrides({});
+      data.forEach((tx) => {
+        if (tx.values.usd.formatted === 'Price unavailable' && tx.token.amount > 0) {
+          void cryptoConverter
+            .convertCryptoToFiat(tx.token.amount, tx.token.symbol, 'USD')
+            .then((result) => {
+              setUsdOverrides((prev) => ({
+                ...prev,
+                [tx.id]: `≈ $${result.fiatAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`,
+              }));
+            })
+            .catch(() => {
+              /* Leave backend value in place when price lookup fails. */
+            });
+        }
+      });
     } catch {
       if (requestGeneration === generation.current) setError('Unable to load your recent transactions. Please try again.');
     } finally {
@@ -75,8 +93,18 @@ export const RecentTransactions = () => {
     loadTransactions();
     const onTransactionsUpdated = () => { loadTransactions(); };
     window.addEventListener('nexuspay:transactions-updated', onTransactionsUpdated);
+    // New transfers (and their confirmation) must land here without a reload.
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') loadTransactions();
+    }, 20000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') loadTransactions();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       generation.current++;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('nexuspay:transactions-updated', onTransactionsUpdated);
     };
   }, [identity, isAuthenticated]);
@@ -181,7 +209,7 @@ export const RecentTransactions = () => {
               <div>
                 <h4 className="text-gray-400 text-sm mb-2">Amount Values</h4>
                 <div className="space-y-1">
-                  <p className="text-white text-sm">{values.usd.formatted}</p>
+                  <p className="text-white text-sm">{usdOverrides[transaction.id] || values.usd.formatted}</p>
                   <p className="text-gray-300 text-sm">{values.kes.formatted}</p>
                   <p className="text-gray-300 text-sm">{values.fiat.formatted}</p>
                 </div>
@@ -269,15 +297,6 @@ export const RecentTransactions = () => {
 
   return (
     <>
-      <div className="flex items-center justify-between gap-2 border-b border-white/5 px-4 py-4 sm:px-5">
-        <h2 className="text-base font-semibold text-white">Recent transactions</h2>
-        <div className="flex items-center gap-3">
-          <button type="button" onClick={loadTransactions} disabled={loading} aria-label="Refresh transactions" className="flex h-8 w-8 items-center justify-center rounded-lg text-white/45 hover:bg-white/5 hover:text-white disabled:opacity-40">
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-          <Link href="/transactions" className="inline-flex items-center gap-1 text-xs font-medium text-[#39BED3] hover:text-white sm:text-sm">View all <ChevronRight className="h-3.5 w-3.5" /></Link>
-        </div>
-      </div>
 
       {error ? (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 px-5 py-6">
@@ -311,7 +330,7 @@ export const RecentTransactions = () => {
                     </span>
                     <span className="hidden text-sm text-white/60 md:block">{networkName(transaction.blockchain.chain)}</span>
                     <span className={`hidden w-fit rounded-full px-2 py-1 text-xs md:block ${status.style}`}>{status.label}</span>
-                    <span className="text-right"><span className="block text-sm font-medium tabular-nums text-white">{transaction.token.amount} {transaction.token.symbol}</span><span className="mt-1 hidden text-xs tabular-nums text-white/40 md:block">{transaction.values.usd.formatted}</span><span className={`mt-1.5 inline-block rounded-full px-2 py-0.5 text-[11px] md:hidden ${status.style}`}>{status.label}</span></span>
+                    <span className="text-right"><span className="block text-sm font-medium tabular-nums text-white">{transaction.token.amount} {transaction.token.symbol}</span><span className="mt-1 hidden text-xs tabular-nums text-white/40 md:block">{usdOverrides[transaction.id] || transaction.values.usd.formatted}</span><span className={`mt-1.5 inline-block rounded-full px-2 py-0.5 text-[11px] md:hidden ${status.style}`}>{status.label}</span></span>
                     <ChevronRight className="hidden h-4 w-4 text-white/30 md:block" />
                   </button>
                 </li>

@@ -24,6 +24,7 @@ export default function EcosystemPage() {
         <p className="leading-7 text-slate-300">NexusPay uses thirdweb’s SDK with BOT Chain’s bundler and a separate BOT smart account. Gas is paid in native BOT. Your BOT receive address can differ from your wallet address on other networks.</p>
         <div className="flex flex-wrap gap-5">
           <Link href="/crypto" className="rounded-full bg-cyan-600 px-6 py-3 font-semibold">Open payments</Link>
+          <Link href="/ton" className="rounded-full border border-cyan-400/40 px-6 py-3 font-semibold text-cyan-200">Open TON</Link>
           <a href="https://faucet.botchain.ai" target="_blank" rel="noopener noreferrer" className="px-2 py-3 text-cyan-300 underline">Testnet faucet</a>
         </div>
       </div>

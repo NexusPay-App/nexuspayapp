@@ -73,12 +73,32 @@ export default function GoogleSignIn({
     const timeout = setTimeout(failedToLoad, 15_000);
 
     async function load() {
+      // Render as soon as possible: prefer the build-time client ID so we don't
+      // wait on the network config endpoint before showing the button.
       let clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
-      try {
-        const config = await handlers.current.getGoogleConfig();
-        clientId = config.data?.clientId || config.clientId || clientId;
-      } catch {
-        /* Use the deployment client ID if the configuration endpoint is unavailable. */
+
+      // Kick off config + nonce fetches in parallel with waiting for GSI.
+      const configPromise = clientId
+        ? Promise.resolve(null)
+        : handlers.current.getGoogleConfig().catch(() => null);
+      const noncePromise = handlers.current.onCredential
+        ? api
+            .post('/auth/reauth/google/options', {})
+            .then((r: any) => r?.data?.data?.nonce)
+            .catch(() => undefined)
+        : Promise.resolve(undefined);
+
+      // Wait for the GSI script to be available (it is preloaded in <head>).
+      let waited = 0;
+      while (!window.google?.accounts?.id && active && waited < 10_000) {
+        await new Promise((r) => setTimeout(r, 50));
+        waited += 50;
+      }
+      if (!active) return;
+
+      if (!clientId) {
+        const config = await configPromise;
+        clientId = config?.data?.clientId || config?.clientId || clientId;
       }
       if (!active) return;
       if (!clientId) {
@@ -86,7 +106,7 @@ export default function GoogleSignIn({
         fail("Google sign-in is unavailable. Continue with your phone.");
         return;
       }
-      const nonce = handlers.current.onCredential ? (await api.post('/auth/reauth/google/options', {})).data.data.nonce : undefined;
+      const nonce = await noncePromise;
       initialize = () => {
         if (!active || !window.google?.accounts?.id || !button.current) return;
         clearTimeout(timeout);
@@ -111,12 +131,16 @@ export default function GoogleSignIn({
               });
               if (!result?.id)
                 throw new Error(
-                  "Google sign-in did not complete. Please try again.",
+                  result?.message ||
+                    result?.data?.message ||
+                    "Google sign-in did not complete. Please try again.",
                 );
               handlers.current.onSuccess?.();
               router.replace(handlers.current.redirectTo || getPostAuthPath());
             } catch (error) {
-              const detail = (error as { response?: { data?: { message?: string } } }).response?.data?.message;
+              const detail =
+                (error as { response?: { data?: { message?: string } } }).response?.data?.message ||
+                (error as { message?: string })?.message;
               fail(detail || "Google sign-in did not complete. Please try again.");
             } finally {
               busy.current = false;
@@ -166,9 +190,14 @@ export default function GoogleSignIn({
     <div className="w-full">
       <div ref={button} className="flex min-h-11 w-full justify-center" />
       {status === "loading" && (
-        <p role="status" className="mt-2 text-center text-sm text-white/60">
-          Loading Google sign-in…
-        </p>
+        <div className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 shadow-sm">
+          <span className="mr-2 inline-block h-5 w-5 rounded-full bg-gradient-to-br from-blue-500 via-red-500 to-yellow-500" />
+          {mode === "continue"
+            ? "Continue with Google"
+            : mode === "login"
+              ? "Sign in with Google"
+              : "Sign up with Google"}
+        </div>
       )}
       {status === "authenticating" && (
         <p role="status" className="mt-2 text-center text-sm text-white/70">

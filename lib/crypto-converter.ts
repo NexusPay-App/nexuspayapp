@@ -196,6 +196,39 @@ class CryptoConverter {
           conversionRate = 50000;
         }
         break;
+      case 'XLM':
+        try {
+          const xlmData = await this.fetchJson('https://api.coingecko.com/api/v3/simple/price?ids=stellar&vs_currencies=usd');
+          const xlmPrice = xlmData.stellar?.usd || 0.1;
+          usdAmount = cryptoAmount * xlmPrice;
+          conversionRate = xlmPrice;
+        } catch {
+          usdAmount = cryptoAmount * 0.1;
+          conversionRate = 0.1;
+        }
+        break;
+      case 'SOL':
+        try {
+          const solData = await this.fetchJson('https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd');
+          const solPrice = solData.solana?.usd || 150;
+          usdAmount = cryptoAmount * solPrice;
+          conversionRate = solPrice;
+        } catch {
+          usdAmount = cryptoAmount * 150;
+          conversionRate = 150;
+        }
+        break;
+      case 'TON':
+        try {
+          const tonData = await this.fetchJson('https://api.coingecko.com/api/v3/simple/price?ids=the-open-network&vs_currencies=usd');
+          const tonPrice = tonData['the-open-network']?.usd || 5;
+          usdAmount = cryptoAmount * tonPrice;
+          conversionRate = tonPrice;
+        } catch {
+          usdAmount = cryptoAmount * 5;
+          conversionRate = 5;
+        }
+        break;
       default:
         usdAmount = cryptoAmount;
         conversionRate = 1;

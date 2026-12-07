@@ -68,18 +68,18 @@ export default function Login() {
     }
   }
   return (
-    <section className="min-h-[80dvh] bg-[#0A0E0E] px-5 py-8 sm:py-14">
-      <div className="mx-auto max-w-md">
-        <Link
-          href="/onboarding"
-          className="mb-8 inline-flex items-center gap-2 text-sm text-white/55 hover:text-white"
-        >
+    <main className="onboarding-bg flex min-h-screen flex-col px-5 py-6 sm:px-8 sm:py-8">
+      <header className="mx-auto w-full max-w-6xl">
+        <Link href="/onboarding" className="inline-flex items-center gap-2 text-sm text-white/55 hover:text-white">
           <ArrowLeft size={16} /> Back
         </Link>
-        <div className="rounded-3xl border border-white/10 bg-[#0E1617] p-6 sm:p-8">
+      </header>
+      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-center gap-8 py-6 sm:py-10">
+        <section className="w-full max-w-md rounded-3xl border border-[#0795B0]/40 bg-[#0A0E0E]/95 p-6 shadow-[0_20px_80px_rgba(0,0,0,0.3)] sm:p-8" aria-labelledby="login-title">
+          <div className="mx-auto mb-6 h-1 w-12 rounded-full bg-[#0795B0]" aria-hidden="true" />
           <div className="mb-6">
             <p className="mb-2 text-sm font-medium text-[#39BED3]">NexusPay</p>
-            <h1 className="text-2xl font-semibold tracking-tight text-white">
+            <h1 id="login-title" className="text-2xl font-semibold tracking-tight text-white">
               Welcome back
             </h1>
             <p className="mt-2 text-sm leading-6 text-white/55">
@@ -162,8 +162,8 @@ export default function Login() {
               Create an account
             </Link>
           </p>
-        </div>
+        </section>
       </div>
-    </section>
+    </main>
   );
 }

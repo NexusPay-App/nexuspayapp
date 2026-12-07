@@ -204,7 +204,10 @@ export const userUtils = {
     removeUser: () => { currentUser = null; },
     isAuthenticated: () => currentUser !== null,
 };
-export function getPostAuthPath(): '/home' | '/signup/business' {
+export function getPostAuthPath(): string {
     if (typeof window === 'undefined') return '/home';
-    return new URLSearchParams(window.location.search).get('next') === '/signup/business' ? '/signup/business' : '/home';
+    const next = new URLSearchParams(window.location.search).get('next');
+    // Same-origin relative paths only — never protocol-relative or absolute URLs.
+    if (next && next.startsWith('/') && !next.startsWith('//')) return next;
+    return '/home';
 }

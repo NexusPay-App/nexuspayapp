@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useState } from 'react';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { getApiBaseUrl } from '@/lib/config';
 import { useAuth } from '@/context/AuthContext';
@@ -18,6 +18,10 @@ export interface WalletBalanceData {
   balances: ChainBalance;
   chainsWithBalance: number;
   supportedChains: string[];
+  /** Exact address each non-EVM (Stellar/Solana) balance was read from. */
+  walletAddresses?: Record<string, string>;
+  /** USD value per chain and token, used to rank assets. */
+  usdBalances?: Record<string, TokenBalance>;
   lastUpdated: string;
 }
 
@@ -35,7 +39,9 @@ export const useOptimizedBalance = () => {
   const { isAuthenticated, user } = useAuth();
   const client = useQueryClient();
   const [chain, setChain] = useState<string | null>(null);
-  const owner = user?.walletAddress || user?.email || user?.phoneNumber || '';
+  // Key by the authenticated user id: two accounts must never read each
+  // other's cached balance, even if a wallet address is reused or missing.
+  const owner = user?.id || user?.email || user?.phoneNumber || '';
   const environment = getApiBaseUrl();
   const enabled = isAuthenticated && !!user?.walletAddress;
   const allKey = ['wallet-balance', environment, owner] as const;
@@ -46,7 +52,15 @@ export const useOptimizedBalance = () => {
       if (!response.data.success) throw new Error(response.data.message || 'Unable to load balances');
       return response.data.data;
     },
-    enabled, staleTime: 120000, gcTime: 300000, refetchInterval: 300000,
+    enabled,
+    // A sent payment changes the balance within seconds; keep the snapshot
+    // short-lived and poll so new activity appears without a manual refresh.
+    staleTime: 30000,
+    gcTime: 300000,
+    refetchInterval: 60000,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    placeholderData: keepPreviousData,
   });
   const specific = useQuery<ChainSpecificBalance>({
     queryKey: ['chain-balance', environment, owner, chain],
@@ -55,8 +69,24 @@ export const useOptimizedBalance = () => {
       if (!response.data.success) throw new Error(response.data.message || 'Unable to load this network');
       return response.data.data;
     },
-    enabled: enabled && !!chain, staleTime: 120000, gcTime: 300000,
+    enabled: enabled && !!chain,
+    staleTime: 30000,
+    gcTime: 300000,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    placeholderData: keepPreviousData,
   });
+  // Every send flow announces completion with this event; refresh the shared
+  // balance query even when the sender has already left the payment page.
+  useEffect(() => {
+    const onTransactionsUpdated = () => {
+      void client.invalidateQueries({ queryKey: ['wallet-balance'] });
+      void client.invalidateQueries({ queryKey: ['chain-balance'] });
+    };
+    window.addEventListener('nexuspay:transactions-updated', onTransactionsUpdated);
+    return () =>
+      window.removeEventListener('nexuspay:transactions-updated', onTransactionsUpdated);
+  }, [client]);
   const fetchAllBalances = useCallback(async (forceRefresh = false) => {
     if (!enabled) return;
     if (forceRefresh) await client.invalidateQueries({ queryKey: ['wallet-balance', environment, owner] });

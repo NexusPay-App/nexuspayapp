@@ -161,8 +161,6 @@ export function PayMerchantForm({
     units > BigInt(0) &&
     available !== null &&
     !overBalance &&
-    !wallet.isFetching &&
-    !passkeys.isFetching &&
     !!supportedTokens.find((token) => token.symbol === symbol) &&
     !!networks.find(
       (network) => network.id === chain && network.transfers !== false,
@@ -467,7 +465,7 @@ export function PayMerchantForm({
                     : fee.data
                       ? `${fee.data.maxNetworkFee} BOT maximum`
                       : "Estimating…"
-                  : "Calculated at send · ETH"}
+                  : `Calculated at send · ${networks.find((network) => network.id === chain)?.gasToken ?? "ETH"}`}
               </dd>
             </div>
           </dl>

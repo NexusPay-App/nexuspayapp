@@ -1,7 +1,15 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Allow tunnel hosts (ngrok/cloudflared) so the dev server's HMR and assets
+  // work when testing on a phone over HTTPS without changing API endpoints.
+  allowedDevOrigins: [
+    '*.ngrok-free.app',
+    '*.ngrok.io',
+    '*.ngrok.app',
+    '*.trycloudflare.com',
+  ],
   poweredByHeader: false,
-  experimental: { optimizePackageImports: ['lucide-react', '@phosphor-icons/react'] },
+  experimental: { optimizePackageImports: ['lucide-react', '@phosphor-icons/react'], agentUpgrade: 'security' },
   images: { formats: ['image/webp', 'image/avif'] },
   async headers() {
     return [

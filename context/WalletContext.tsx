@@ -11,9 +11,9 @@ import toast from "react-hot-toast";
 import { stellarWalletAPI, StellarBalance } from "../lib/stellar";
 
 // Supported chains and tokens
-// Visible: Arbitrum, Base, Ethereum, Botchain. Others commented, not removed.
+// Visible: Arbitrum, Base, Ethereum, Arc, Botchain. Others commented, not removed.
 export const SUPPORTED_CHAINS = [
-  'arbitrum', 'base', 'ethereum', 'botchain',
+  'arbitrum', 'base', 'ethereum', 'arc', 'botchain',
   // 'celo', 'polygon', 'optimism',
   // 'bnb', 'avalanche', 'fantom', 'gnosis', 'scroll', 'moonbeam',
   // 'fuse', 'aurora', 'lisk', 'somnia', 'stellar'

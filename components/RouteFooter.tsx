@@ -6,12 +6,6 @@ import BotChainFooter from "@/components/BotChainFooter";
 const FOOTER_PATHS = [
   "/",
   "/ecosystem",
-  "/onboarding",
-  "/login",
-  "/signup",
-  "/signup/business",
-  "/forgotpassword",
-  "/offline",
 ];
 
 export default function RouteFooter() {

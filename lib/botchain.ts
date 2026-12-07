@@ -157,7 +157,7 @@ export const botAPI = {
           balance: string;
           recipient: string;
         };
-      }>(`/botchain/${network}/max`, { recipientIdentifier }, { signal })
+      }      >(`/botchain/${network}/max`, { recipientIdentifier }, { signal, timeout: 60000 })
     ).data.data,
   history: async (network: BotNetwork, signal?: AbortSignal) =>
     (
@@ -189,7 +189,7 @@ export const botAPI = {
       await api.post<{ data: BotPayment }>(
         `/botchain/${network}/transfers`,
         input,
-        { headers: { "Idempotency-Key": key } },
+        { headers: { "Idempotency-Key": key }, timeout: 60000 },
       )
     ).data.data,
 };

@@ -2,8 +2,9 @@ import { startAuthentication } from "@simplewebauthn/browser";
 import api from "@/lib/api";
 
 export type PaymentPasskeyTerms = {
-  kind: "send" | "merchant";
-  senderAddress: string;
+  kind: "send" | "merchant" | "gift";
+  /** Required for sends and merchant payments; gifts resolve it server-side. */
+  senderAddress?: string;
   amount: string;
   tokenSymbol: string;
   chain?: string;

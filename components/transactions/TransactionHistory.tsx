@@ -28,6 +28,9 @@ function networkName(chain: string) {
         base: "Base",
         ethereum: "Ethereum",
         stellar: "Stellar",
+        "stellar-testnet": "Stellar Testnet",
+        solana: "Solana",
+        "solana-testnet": "Solana Testnet",
       } as Record<string, string>
     )[chain] || chain
   );

@@ -187,13 +187,14 @@ export const cryptoAPI = {
 };
 
 // Supported chains and tokens
-// Visible selection is limited to Arbitrum, Base, Ethereum, and Botchain.
+// Visible selection is limited to Arbitrum, Base, Ethereum, Arc, and Botchain.
 // Other entries are commented out (not removed) for easy re-enable.
 export const SUPPORTED_CHAINS = [
   { name: "Arbitrum", id: "arbitrum", chainId: 42161 },
   // { name: 'Polygon', id: 'polygon', chainId: 137 },
   { name: "Base", id: "base", chainId: 8453 },
   { name: "Ethereum", id: "ethereum", chainId: 1 },
+  { name: "Arc", id: "arc", chainId: 5042 },
   // { name: 'Optimism', id: 'optimism', chainId: 10 },
   // { name: 'Celo', id: 'celo', chainId: 42220 },
   // { name: 'Avalanche', id: 'avalanche', chainId: 43114 },
@@ -211,9 +212,9 @@ export const SUPPORTED_CHAINS = [
 ];
 
 /** Chain ids users can select anywhere in the app. Others stay commented in lists. */
-export const VISIBLE_CHAIN_IDS = new Set(["arbitrum", "base", "ethereum", "botchain"]);
+export const VISIBLE_CHAIN_IDS = new Set(["arbitrum", "base", "ethereum", "arc", "botchain"]);
 
-/** Keep only Arbitrum / Base / Ethereum / Botchain entries from an API chain list. */
+/** Keep only Arbitrum / Base / Ethereum / Arc / Botchain entries from an API chain list. */
 export function filterVisibleChains<T extends { id?: string; chain?: string }>(
   chains: T[],
 ): T[] {

@@ -43,6 +43,7 @@ function networkName(chain: string) {
       arbitrum: "Arbitrum",
       base: "Base",
       ethereum: "Ethereum",
+      arc: "Arc",
     } as Record<string, string>
   )[chain] || chain;
 }

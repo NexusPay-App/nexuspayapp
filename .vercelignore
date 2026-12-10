@@ -7,3 +7,5 @@
 .recv-check.mjs
 test-results
 playwright-report
+.next
+node_modules

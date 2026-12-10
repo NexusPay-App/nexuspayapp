@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     title: "NexusPay",
     startupImage: [
       {
-        url: "/icons/icon-512x512.png",
+        url: "/icons/icon-512x512.png?v=2",
         media: "(device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2)",
       },
     ],
@@ -51,7 +51,7 @@ export const metadata: Metadata = {
     description: "Secure stablecoin payment wallet for fast, low-cost transactions",
     images: [
       {
-        url: "/icons/icon-512x512.png",
+        url: "/icons/icon-512x512.png?v=2",
         width: 512,
         height: 512,
         alt: "NexusPay Logo",
@@ -65,7 +65,7 @@ export const metadata: Metadata = {
       template: "NexusPay - %s",
     },
     description: "Secure stablecoin payment wallet for fast, low-cost transactions",
-    images: ["/icons/icon-512x512.png"],
+    images: ["/icons/icon-512x512.png?v=2"],
   },
   keywords: ["stablecoin", "crypto", "wallet", "payments", "defi", "blockchain"],
   authors: [{ name: "NexusPay Team" }],
@@ -115,32 +115,32 @@ export default function RootLayout({
         <meta name="msapplication-tap-highlight" content="no" />
         <meta name="theme-color" content="#0795B0" />
         
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-        <link rel="apple-touch-icon" sizes="167x167" href="/icons/icon-192x192.png" />
-        <link rel="apple-touch-icon" sizes="152x152" href="/icons/icon-192x192.png" />
-        <link rel="apple-touch-icon" sizes="120x120" href="/icons/icon-192x192.png" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2" />
+        <link rel="apple-touch-icon" sizes="167x167" href="/icons/icon-192x192.png?v=2" />
+        <link rel="apple-touch-icon" sizes="152x152" href="/icons/icon-192x192.png?v=2" />
+        <link rel="apple-touch-icon" sizes="120x120" href="/icons/icon-192x192.png?v=2" />
         
-        <link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-192x192.png" />
-        <link rel="icon" type="image/png" sizes="16x16" href="/icons/icon-192x192.png" />
+        <link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-192x192.png?v=2" />
+        <link rel="icon" type="image/png" sizes="16x16" href="/icons/icon-192x192.png?v=2" />
         <link rel="manifest" href="/manifest.json" />
         <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Source+Code+Pro:wght@500&family=Wix+Madefor+Display:wght@600;700&display=swap" rel="stylesheet" />
         <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet" />
-        <link rel="mask-icon" href="/icons/icon-192x192.png" color="#0795B0" />
-        <link rel="shortcut icon" href="/favicon.ico" />
+        <link rel="mask-icon" href="/icons/icon-192x192.png?v=2" color="#0795B0" />
+        <link rel="shortcut icon" href="/favicon.ico?v=2" />
         
         <meta name="twitter:card" content="summary" />
         <meta name="twitter:url" content="https://app.nexuspaydefi.xyz" />
         <meta name="twitter:title" content="NexusPay - Stablecoin Wallet" />
         <meta name="twitter:description" content="Secure stablecoin payment wallet for fast, low-cost transactions" />
-        <meta name="twitter:image" content="https://app.nexuspaydefi.xyz/icons/icon-192x192.png" />
+        <meta name="twitter:image" content="https://app.nexuspaydefi.xyz/icons/icon-192x192.png?v=2" />
         <meta name="twitter:creator" content="@nexuspay" />
         <meta property="og:type" content="website" />
         <meta property="og:title" content="NexusPay - Stablecoin Wallet" />
         <meta property="og:description" content="Secure stablecoin payment wallet for fast, low-cost transactions" />
         <meta property="og:site_name" content="NexusPay" />
         <meta property="og:url" content="https://app.nexuspaydefi.xyz" />
-        <meta property="og:image" content="https://app.nexuspaydefi.xyz/icons/icon-512x512.png" />
+        <meta property="og:image" content="https://app.nexuspaydefi.xyz/icons/icon-512x512.png?v=2" />
       </head>
       <body className={inter.className}>
         {/* Suppress console logs in production */}

@@ -1,5 +1,5 @@
 /* Cache only a public offline document. All financial/API/navigation requests use the network. */
-const CACHE = 'nexuspay-public-v2';
+const CACHE = 'nexuspay-public-v3';
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.add('/offline.html')));
 });
